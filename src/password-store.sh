@@ -539,7 +539,7 @@ cmd_delete() {
 
 # TODO: Should spaces in the name be accounted for?
 #       It'll have to be done everywhere else as well.
-cmd_move() {
+copy_move() {
   local opts move=1 force=0 yes=0
 	[[ $1 == "copy" ]] && move=0
 	shift

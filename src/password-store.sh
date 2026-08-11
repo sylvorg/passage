@@ -344,7 +344,10 @@ cmd_show() {
 			echo "${path%\/}"
 		fi
 		# tree -N -C -l --noreport "$PREFIX/$path" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g' # remove .age at end of line, but keep colors
-		eza --color=always -TI '*.tmp.*' "$@" "$PREFIX/$path" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g' # remove .age at end of line, but keep colors
+
+		# TODO: Extra options aren't allowed yet.
+		eza --color=always -aTI '*.tmp.*' "${@:2}" "$PREFIX/$path" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g' # remove .age at end of line, but keep colors
+
 	elif [[ -z $path ]]; then
 		die "Error: password store is empty."
 	else
@@ -357,7 +360,9 @@ cmd_find() {
 	IFS="," eval 'echo "Search Terms: $*"'
 	local terms="*$(printf '%s*|*' "$@")"
 	tree -N -C -l --noreport -P "${terms%|*}" --prune --matchdirs --ignore-case "$PREFIX" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g'
-	# eza --color=always -TI '*.tmp.*' "$PREFIX/$path" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g' # remove .age at end of line, but keep colors
+
+	# TODO: Extra options aren't allowed yet.
+	# eza --color=always -aTI '*.tmp.*' "$PREFIX/$path" | tail -n +2 | sed -E 's/\.age(\x1B\[[0-9]+m)?( ->|$)/\1\2/g' # remove .age at end of line, but keep colors
 }
 
 cmd_grep() {

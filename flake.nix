@@ -33,12 +33,13 @@
             age
             eza
             fd
+            tree
           ];
         in
         {
           overlayAttrs = {
             inherit (config.packages) passage;
-            pass = inputs.nixpkgs.legacyPackages.${system}.pass.overrideAttrs (old: {
+            pass = pkgs.pass.overrideAttrs (old: {
               passthru = old.passthru // {
                 extensions = old.passthru.extensions // {
                   pass-genphrase = old.passthru.extensions.pass-genphrase.overrideAttrs (gold: {

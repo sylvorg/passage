@@ -559,89 +559,129 @@ copy_move() {
 	[[ $# -ne 2 ]] && die "Usage: $PROGRAM $COMMAND [--force,-f] [--yes,-y] old-path new-path"
 	check_sneaky_paths "$@"
 	[[ "$1" = /* ]]
-	local absolute=$?
-	if [[ $absolute -eq 0 ]]; then
+	local absolute_old_path=$?
+	if [[ $absolute_old_path -eq 0 ]]; then
 	  local old_path="$1"
 	else
 	  local old_path="$PREFIX/${1%/}"
 	fi
 	local old_dir="$old_path"
-	local new_path="$PREFIX/$2"
+	[[ "$2" = /* ]]
+	local absolute_new_path=$?
+	if [[ $absolute_new_path -eq 0 ]]; then
+	  local new_path="$2"
+	else
+	  local new_path="$PREFIX/${2%/}"
+	fi
 
-  if [[ $absolute -eq 0 ]]; then
+  if [[ $absolute_old_path -eq 0 ]]; then
     [[ -e "$old_path" ]] || die "Error: \"$old_path\" does not exist."
     if [[ $yes -eq 0 ]]; then
       if [[ $move -eq 1 ]]; then
-        yesno "Would you like to move \"$old_path\" to \"$new_path\" in the passage store?"
+        yesno "Would you like to move \"$old_path\" to \"$new_path\" inside the passage store?"
       else
-        yesno "Would you like to copy \"$old_path\" to \"$new_path\" in the passage store?"
+        yesno "Would you like to copy \"$old_path\" to \"$new_path\" inside the passage store?"
       fi
     fi
   else
+    if [[ $absolute_new_path -eq 0 ]] && [[ $yes -eq 0 ]]; then
+      if [[ $move -eq 1 ]]; then
+        yesno "Would you like to move \"$old_path\" to \"$new_path\" outside the passage store?"
+      else
+        yesno "Would you like to copy \"$old_path\" to \"$new_path\" outside the passage store?"
+      fi
+    fi
   	if ! [[ -f $old_path.age && -d $old_path && $1 == */ || ! -f $old_path.age ]]; then
   		old_dir="${old_path%/*}"
   		old_path="${old_path}.age"
   	fi
-  	echo "$old_path"
   	[[ -e $old_path ]] || die "Error: $1 is not in the password store."
   fi
 
 	mkdir -p -v "${new_path%/*}"
-	[[ -d $old_path || -d $new_path || $new_path == */ ]] || new_path="${new_path}.age"
-	[[ $absolute -eq 0 ]] && set_age_recipients "$(dirname -- "$new_path")"
+	[[ -d $old_path || -d $new_path || $new_path == */ ]] || { [[ $absolute_new_path -eq 1 ]] && new_path="${new_path}.age"; }
+	set_age_recipients "$(dirname -- "$new_path")"
 
-	[[ $force -eq 0 && -e $new_path ]] && yesno "An entry already exists for $2. Overwrite it?"
+	if [[ $force -eq 0 && -e $new_path ]]; then
+	  if [[ $absolute_new_path -eq 0 ]]; then
+			yesno "Path $2 already exists. Overwrite it?"
+		else
+	    yesno "An entry already exists for $2. Overwrite it?"
+		fi
+	fi
 
 	local interactive="-i"
 	[[ ! -t 0 || $force -eq 1 ]] && interactive="-f"
 
 	set_git "$new_path"
 	if [[ $move -eq 1 ]]; then
-	  if [[ $absolute -eq 0 ]]; then
-			echo "$old_path: encrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
-			$AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$new_path" "$old_path" || exit 1
-
-			if [[ $force -eq 1 ]]; then
-			  rm -rf "$old_path" || exit 1
+	  if [[ $absolute_old_path -eq 0 ]]; then
+			if [[ $absolute_new_path -eq 0 ]]; then
+			  mv $interactive -v "$old_path" "$new_path" || exit 1
 			else
-			  rm -r "$old_path" || exit 1
+  			echo "$old_path: encrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
+  			$AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$new_path" "$old_path" || exit 1
+
+  			if [[ $force -eq 1 ]]; then
+  			  rm -rf "$old_path" || exit 1
+  			else
+  			  rm -r "$old_path" || exit 1
+  			fi
+
+    		set_git "$new_path"
+  			git_add_file "$new_path" "Rename ${old_path} to ${2}."
 			fi
-
-  		set_git "$new_path"
-			git_add_file "$new_path" "Rename ${old_path} to ${2}."
 	  else
-  		mv $interactive -v "$old_path" "$new_path" || exit 1
+			if [[ $absolute_new_path -eq 0 ]]; then
+			  $AGE -d -o "$new_path" -i "$IDENTITIES_FILE" "$old_path" || exit 1
 
-      # TODO: Is this necessary?
-  		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
+  			if [[ $force -eq 1 ]]; then
+  			  rm -rf "$old_path" || exit 1
+  			else
+  			  rm -r "$old_path" || exit 1
+  			fi
+			else
+    		mv $interactive -v "$old_path" "$new_path" || exit 1
 
-  		set_git "$new_path"
-  		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
-  			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
-  			set_git "$new_path"
-				git_add_file "$new_path" "Rename ${1} to ${2}."
-  		fi
-  		set_git "$old_path"
-  		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
-  			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
-  			set_git "$old_path"
-  			[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain "$old_path") ]] && git_commit "Remove ${1}."
-  		fi
+        # TODO: Is this necessary?
+    		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
+
+    		set_git "$new_path"
+    		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
+    			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
+    			set_git "$new_path"
+  				git_add_file "$new_path" "Rename ${1} to ${2}."
+    		fi
+    		set_git "$old_path"
+    		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
+    			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
+    			set_git "$old_path"
+    			[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain "$old_path") ]] && git_commit "Remove ${1}."
+    		fi
+			fi
   		rmdir -p "$old_dir" 2>/dev/null
 		fi
 	else
-	  if [[ $absolute -eq 0 ]]; then
-			echo "$old_path: encrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
-			$AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$new_path" "$old_path" || exit 1
+	  if [[ $absolute_old_path -eq 0 ]]; then
+			if [[ $absolute_new_path -eq 0 ]]; then
+			  cp $interactive -r -v "$old_path" "$new_path" || exit 1
+			else
+  			echo "$old_path: encrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
+  			$AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$new_path" "$old_path" || exit 1
 
- 			git_add_file "$new_path" "Copy ${old_path} to ${2}."
+   			git_add_file "$new_path" "Copy ${old_path} to ${2}."
+			fi
 		else
-  		cp $interactive -r -v "$old_path" "$new_path" || exit 1
+			if [[ $absolute_new_path -eq 0 ]]; then
+	      $AGE -d -o "$new_path" -i "$IDENTITIES_FILE" "$old_path" || exit 1
+			else
+    		cp $interactive -r -v "$old_path" "$new_path" || exit 1
 
-      # TODO: Is this necessary?
-  		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
+        # TODO: Is this necessary?
+    		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
 
- 			git_add_file "$new_path" "Copy ${1} to ${2}."
+   			git_add_file "$new_path" "Copy ${1} to ${2}."
+			fi
     fi
 	fi
 }

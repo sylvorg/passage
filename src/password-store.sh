@@ -62,6 +62,34 @@ die() {
 	echo "$@" >&2
 	exit 1
 }
+
+# Adapted From: https://github.com/FiloSottile/passage/pull/71/changes
+age_decrypt() {
+	local id_line
+	for f in "${AGE_IDENTITIES[@]}"; do
+  	if [[ -f "$f" ]]; then
+  		while read -r id_line; do
+
+        # TODO: Should this check whether yubikeys are attached?
+  			[[ -z "$id_line" || "$id_line" == \#* ]] && continue
+  			if $AGE -d -i <(printf "%s\n" "$id_line") "$@" 2>/dev/null; then
+  				return 0
+  			fi
+
+  		done < "$f"
+  	fi
+
+    # TODO: Should this check whether yubikeys are attached?
+    if $AGE -d -i "$f" "$@" 2>/dev/null; then
+			return 0
+		fi
+
+	done
+
+	# TODO: Should this check whether yubikeys are attached?
+	$AGE -d -i "$IDENTITIES_FILE" "$@"
+}
+
 set_age_recipients() {
 	AGE_RECIPIENT_ARGS=( )
 
@@ -104,7 +132,7 @@ reencrypt_path() {
 
 		set_age_recipients "$passfile_dir"
 		echo "$passfile_display: reencrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
-		$AGE -d -i "$IDENTITIES_FILE" "$passfile" | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile_temp" &&
+		age_decrypt "$passfile" | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile_temp" &&
 		mv "$passfile_temp" "$passfile" || rm -f "$passfile_temp"
 	done < <(find "$1" -path '*/.git' -prune -o -iname '*.age' -print0)
 }
@@ -325,11 +353,11 @@ cmd_show() {
 	check_sneaky_paths "$path"
 	if [[ -f $passfile ]]; then
 		if [[ $clip -eq 0 && $qrcode -eq 0 ]]; then
-			pass="$($AGE -d -i "$IDENTITIES_FILE" "$passfile" | $BASE64)" || exit $?
+			pass="$(age_decrypt "$passfile" | $BASE64)" || exit $?
 			echo "$pass" | $BASE64 -d
 		else
 			[[ $selected_line =~ ^[0-9]+$ ]] || die "Clip location '$selected_line' is not a number."
-			pass="$($AGE -d -i "$IDENTITIES_FILE" "$passfile" | tail -n +${selected_line} | head -n 1)" || exit $?
+			pass="$(age_decrypt "$passfile" | tail -n +${selected_line} | head -n 1)" || exit $?
 			[[ -n $pass ]] || die "There is no password to put on the clipboard at line ${selected_line}."
 			if [[ $clip -eq 1 ]]; then
 				clip "$pass" "$path"
@@ -369,7 +397,7 @@ cmd_grep() {
 	[[ $# -lt 1 ]] && die "Usage: $PROGRAM $COMMAND [GREPOPTIONS] search-string"
 	local passfile grepresults
 	while read -r -d "" passfile; do
-		grepresults="$($AGE -d -i "$IDENTITIES_FILE" "$passfile" | grep --color=always "$@")"
+		grepresults="$(age_decrypt "$passfile" | grep --color=always "$@")"
 		[[ $? -ne 0 ]] && continue
 		passfile="${passfile%.age}"
 		passfile="${passfile#$PREFIX/}"
@@ -445,12 +473,12 @@ cmd_edit() {
 
 	local action="Add"
 	if [[ -f $passfile ]]; then
-		$AGE -d -o "$tmp_file" -i "$IDENTITIES_FILE" "$passfile" || exit 1
+		age_decrypt -o "$tmp_file" "$passfile" || exit 1
 		action="Edit"
 	fi
 	${EDITOR:-vi} "$tmp_file"
 	[[ -f $tmp_file ]] || die "New password not saved."
-	$AGE -d -o - -i "$IDENTITIES_FILE" "$passfile" 2>/dev/null | diff - "$tmp_file" &>/dev/null && die "Password unchanged."
+	age_decrypt -o - "$passfile" 2>/dev/null | diff - "$tmp_file" &>/dev/null && die "Password unchanged."
 	while ! $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile" "$tmp_file"; do
 		yesno "Age encryption failed. Would you like to try again?"
 	done
@@ -490,7 +518,7 @@ cmd_generate() {
 		echo "$pass" | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile" || die "Password encryption aborted."
 	else
 		local passfile_temp="${passfile}.tmp.${RANDOM}.${RANDOM}.${RANDOM}.${RANDOM}.--"
-		if { echo "$pass"; $AGE -d -i "$IDENTITIES_FILE" "$passfile" | tail -n +2; } | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile_temp"; then
+		if { echo "$pass"; age_decrypt "$passfile" | tail -n +2; } | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile_temp"; then
 			mv "$passfile_temp" "$passfile"
 		else
 			rm -f "$passfile_temp"
@@ -599,7 +627,13 @@ copy_move() {
   fi
 
 	mkdir -p -v "${new_path%/*}"
-	[[ -d $old_path || -d $new_path || $new_path == */ ]] || { [[ $absolute_new_path -eq 1 ]] && new_path="${new_path}.age"; }
+	if [[ -d $old_path || -d $new_path || $new_path == */ ]]; then
+	  if [[ $absolute_new_path -eq 0 ]]; then
+			new_path="${new_path%.*}"
+    else
+			new_path="${new_path}.age"
+		fi
+	fi
 	set_age_recipients "$(dirname -- "$new_path")"
 
 	if [[ $force -eq 0 && -e $new_path ]]; then
@@ -633,7 +667,7 @@ copy_move() {
 			fi
 	  else
 			if [[ $absolute_new_path -eq 0 ]]; then
-			  $AGE -d -o "$new_path" -i "$IDENTITIES_FILE" "$old_path" || exit 1
+			  age_decrypt -o "$new_path" "$old_path" || exit 1
 
   			if [[ $force -eq 1 ]]; then
   			  rm -rf "$old_path" || exit 1
@@ -652,13 +686,13 @@ copy_move() {
     			set_git "$new_path"
   				git_add_file "$new_path" "Rename ${1} to ${2}."
     		fi
-    		set_git "$old_path"
-    		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
-    			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
-    			set_git "$old_path"
-    			[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain "$old_path") ]] && git_commit "Remove ${1}."
-    		fi
 			fi
+  		set_git "$old_path"
+  		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
+   			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
+   			set_git "$old_path"
+   			[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain "$old_path") ]] && git_commit "Remove ${1}."
+  		fi
   		rmdir -p "$old_dir" 2>/dev/null
 		fi
 	else
@@ -673,7 +707,7 @@ copy_move() {
 			fi
 		else
 			if [[ $absolute_new_path -eq 0 ]]; then
-	      $AGE -d -o "$new_path" -i "$IDENTITIES_FILE" "$old_path" || exit 1
+	      age_decrypt -o "$new_path" "$old_path" || exit 1
 			else
     		cp $interactive -r -v "$old_path" "$new_path" || exit 1
 
@@ -696,18 +730,32 @@ cmd_copy_move() {
   old_path="${@: -2:1}"
   new_path="${@: -1:1}"
 
+  [[ "$old_path" = /* ]]
+  absolute_old_path=$?
+  [[ $absolute_old_path -eq 1 ]] && old_path="$PREFIX/${old_path%/}"
+
   # Adapted From:
   # Answer: https://stackoverflow.com/a/1215592
   # User: https://stackoverflow.com/users/93555/krzysztof-klimonda
   other_args="${@:1:$#-2}"
 
-  if [[ "$old_path" = /* ]] && [[ -d "$old_path" ]]; then
+  if [[ -d "$old_path" ]]; then
 
     # TODO: Account for spaces in the filenames then remove the `-E "* *"'.
     for file in $(fd . -HaLt f -E "* *" "$old_path"); do
 
-      new_file="$(basename "$file")"
+      if [[ $absolute_old_path -eq 1 ]]; then
+        file="${file#"$PREFIX"/}"
+        file="${file%.*}"
+      fi
+
+      # TODO: Simplify.
+      # new_file="$(basename "$file")"
+      infix="${old_path#"$PREFIX"/}"
+      new_file="${file#"$infix"/}"
+      # echo $old_path $other_args "$file" "${new_path}/${new_file}"
       copy_move $other_args "$file" "${new_path}/${new_file}"
+
     done
   else
     copy_move "$@"
@@ -725,7 +773,10 @@ cmd_git() {
 		echo '*.age diff=age' > "$PREFIX/.gitattributes"
 		git_add_file .gitattributes "Configure git repository for age file diff."
 		git -C "$INNER_GIT_DIR" config --local diff.age.binary true
+
+		# TODO: Figure out how to use this with the age_decrypt function.
 		git -C "$INNER_GIT_DIR" config --local diff.age.textconv "$AGE -d -i ${IDENTITIES_FILE}"
+
 	elif [[ -n $INNER_GIT_DIR ]]; then
 		tmpdir nowarn #Defines $SECURE_TMPDIR. We don't warn, because at most, this only copies encrypted files.
 		export TMPDIR="$SECURE_TMPDIR"
@@ -766,6 +817,17 @@ cmd_extension() {
 
 PROGRAM="${0##*/}"
 COMMAND="$1"
+
+# Adapted From: https://github.com/FiloSottile/passage/pull/52/changes
+AGE_IDENTITIES=( )
+if [[ -d "$IDENTITIES_FILE" ]]; then
+ 	for f in $IDENTITIES_FILE/*; do
+		AGE_IDENTITIES+=( "$f" )
+ 	done
+  IDENTITIES_FILE="${AGE_IDENTITIES[1]}"
+else
+  AGE_IDENTITIES+=( "$IDENTITIES_FILE" )
+fi
 
 if [[ ! -f "$IDENTITIES_FILE" ]]; then
 	cat >&2 <<-_EOF

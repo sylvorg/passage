@@ -627,7 +627,7 @@ copy_move() {
   fi
 
 	mkdir -p -v "${new_path%/*}"
-	if [[ -d $old_path || -d $new_path || $new_path == */ ]]; then
+	if ! [[ -d $old_path || -d $new_path || $new_path == */ ]]; then
 	  if [[ $absolute_new_path -eq 0 ]]; then
 			new_path="${new_path%.*}"
     else

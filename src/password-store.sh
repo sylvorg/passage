@@ -94,8 +94,14 @@ set_age_recipients() {
 	AGE_RECIPIENT_ARGS=( )
 
 	if [[ -n $PASSAGE_RECIPIENTS_FILE ]]; then
-		AGE_RECIPIENT_ARGS+=( "-R" "$PASSAGE_RECIPIENTS_FILE" )
-		return
+    # Adapted From: https://github.com/FiloSottile/passage/pull/52/changes
+  	if [[ -d "$PASSAGE_RECIPIENTS_FILE" ]]; then
+   	  for f in $PASSAGE_RECIPIENTS_FILE/*; do
+  			AGE_RECIPIENT_ARGS+=( "-R" "$f" )
+     	done
+  	else
+      AGE_RECIPIENT_ARGS+=( "-R" "$PASSAGE_RECIPIENTS_FILE" )
+  	fi
 	fi
 
 	if [[ -n $PASSAGE_RECIPIENTS ]]; then
@@ -627,12 +633,22 @@ copy_move() {
   fi
 
 	mkdir -p -v "${new_path%/*}"
-	if ! [[ -d $old_path || -d $new_path || $new_path == */ ]]; then
-	  if [[ $absolute_new_path -eq 0 ]]; then
-			new_path="${new_path%.*}"
+	if [[ -d $old_path ]]; then
+	  :
+	elif [[ -d $new_path || $new_path == */ ]]; then
+ 	  if [[ $absolute_new_path -eq 0 ]]; then
+      if [[ $absolute_old_path -eq 0 ]]; then
+    		new_path="${new_path}/$(basename "${old_path}")"
+      else
+    		new_path="${new_path}/$(basename "${old_path%.*}")"
+      fi
     else
-			new_path="${new_path}.age"
+ 			new_path="${new_path}/$(basename "$old_path")"
 		fi
+	elif [[ $absolute_new_path -eq 0 ]]; then
+ 	  new_path="${new_path%.*}"
+  else
+   	new_path="${new_path}.age"
 	fi
 	set_age_recipients "$(dirname -- "$new_path")"
 

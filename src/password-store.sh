@@ -111,6 +111,8 @@ set_age_recipients() {
 		return
 	fi
 
+	[[ -n $PASSAGE_RECIPIENTS_FILE ]] && return
+
 	local current="$PREFIX/$1"
 	while [[ $current != "$PREFIX" && ! -f $current/.age-recipients ]]; do
 		current="${current%/*}"

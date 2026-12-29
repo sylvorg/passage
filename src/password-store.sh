@@ -18,40 +18,10 @@ GENERATED_LENGTH="${PASSWORD_STORE_GENERATED_LENGTH:-25}"
 CHARACTER_SET="${PASSWORD_STORE_CHARACTER_SET:-[:punct:][:alnum:]}"
 CHARACTER_SET_NO_SYMBOLS="${PASSWORD_STORE_CHARACTER_SET_NO_SYMBOLS:-[:alnum:]}"
 
-unset GIT_DIR GIT_WORK_TREE GIT_NAMESPACE GIT_INDEX_FILE GIT_INDEX_VERSION GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
-export GIT_CEILING_DIRECTORIES="$PREFIX/.."
-
 #
 # BEGIN helper functions
 #
 
-set_git() {
-	INNER_GIT_DIR="${1%/*}"
-	while [[ ! -d $INNER_GIT_DIR && ${INNER_GIT_DIR%/*}/ == "${PREFIX%/}/"* ]]; do
-		INNER_GIT_DIR="${INNER_GIT_DIR%/*}"
-	done
-	[[ $(git -C "$INNER_GIT_DIR" rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || INNER_GIT_DIR=""
-}
-git_add_file() {
-
-	# Adapted From:
-	# Answer: https://stackoverflow.com/a/1215592
-	# User: https://stackoverflow.com/users/93555/krzysztof-klimonda
-	files="${@:1:$#-1}"
-
-	[[ -n $INNER_GIT_DIR ]] || return
-	git -C "$INNER_GIT_DIR" add $files || return
-	[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain $files) ]] || return
-
-	# Adapted From:
-	# Answer: https://stackoverflow.com/a/33271194
-	# User: https://stackoverflow.com/users/3856785/epi272314
-	git_commit "${@:$#}"
-}
-git_commit() {
-	[[ -n $INNER_GIT_DIR ]] || return
-	git -C "$INNER_GIT_DIR" commit -m "$1"
-}
 yesno() {
 	[[ -t 0 ]] || return 0
 	local response
@@ -72,7 +42,7 @@ age_decrypt() {
 
         # TODO: Should this check whether yubikeys are attached?
   			[[ -z "$id_line" || "$id_line" == \#* ]] && continue
-  			if $AGE -d -i <(printf "%s\n" "$id_line") "$@" 2>/dev/null; then
+  			if $AGE -d -j batchpass -i <(printf "%s\n" "$id_line") "$@" 2>/dev/null; then
   				return 0
   			fi
 
@@ -80,14 +50,14 @@ age_decrypt() {
   	fi
 
     # TODO: Should this check whether yubikeys are attached?
-    if $AGE -d -i "$f" "$@" 2>/dev/null; then
+    if $AGE -d -j batchpass -i "$f" "$@" 2>/dev/null; then
 			return 0
 		fi
 
 	done
 
 	# TODO: Should this check whether yubikeys are attached?
-	$AGE -d -i "$IDENTITIES_FILE" "$@"
+	$AGE -d -j batchpass -i "$IDENTITIES_FILE" "$@"
 }
 
 set_age_recipients() {
@@ -142,7 +112,8 @@ reencrypt_path() {
 		echo "$passfile_display: reencrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
 		age_decrypt "$passfile" | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile_temp" &&
 		mv "$passfile_temp" "$passfile" || rm -f "$passfile_temp"
-	done < <(find "$1" -path '*/.git' -prune -o -iname '*.age' -print0)
+	# done < <(find "$1" -path '*/.git' -prune -o -iname '*.age' -print0)
+	done < <(fd ^ -Hie age -E .git -0 "$1")
 }
 check_sneaky_paths() {
 	local path
@@ -312,9 +283,6 @@ cmd_usage() {
 	        Renames or moves old-path to new-path, optionally forcefully, selectively reencrypting.
 	    $PROGRAM cp [--force,-f] old-path new-path
 	        Copies old-path to new-path, optionally forcefully, selectively reencrypting.
-	    $PROGRAM git git-command-args...
-	        If the password store is a git repository, execute a git command
-	        specified by git-command-args.
 	    $PROGRAM help
 	        Show this text.
 	    $PROGRAM version
@@ -336,10 +304,7 @@ cmd_reencrypt() {
 	[[ -n $path ]] && check_sneaky_paths "$path"
 	[[ -n $path && ! -d $PREFIX/$path && -e $PREFIX/$path ]] && die "Error: $PREFIX/$path exists but is not a directory."
 
-	set_git "$PREFIX/$path"
-
 	reencrypt_path "$PREFIX/$path"
-	git_add_file "$PREFIX/$path" "Reencrypted $path."
 }
 
 cmd_show() {
@@ -414,7 +379,8 @@ cmd_grep() {
 		passfile="${passfile##*/}"
 		printf "\e[94m%s\e[1m%s\e[0m:\n" "$passfile_dir" "$passfile"
 		echo "$grepresults"
-	done < <(find -L "$PREFIX" -path '*/.git' -prune -o -path '*/.extensions' -prune -o -iname '*.age' -print0)
+	# done < <(find -L "$PREFIX" -path '*/.git' -prune -o -path '*/.extensions' -prune -o -iname '*.age' -print0)
+	done < <(fd ^ -HLie age -E .git -E .extensions -0 "$PREFIX")
 }
 
 cmd_insert() {
@@ -433,7 +399,6 @@ cmd_insert() {
 	local path="${1%/}"
 	local passfile="$PREFIX/$path.age"
 	check_sneaky_paths "$path"
-	set_git "$passfile"
 
 	[[ $force -eq 0 && -e $passfile ]] && yesno "An entry already exists for $path. Overwrite it?"
 
@@ -463,7 +428,6 @@ cmd_insert() {
 		read -r -p "Enter password for $path: " -e password
 		echo "$password" | $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile" || die "Password encryption aborted."
 	fi
-	git_add_file "$passfile" "Add given password for $path to store."
 }
 
 cmd_edit() {
@@ -474,7 +438,6 @@ cmd_edit() {
 	mkdir -p -v "$PREFIX/$(dirname -- "$path")"
 	set_age_recipients "$(dirname -- "$path")"
 	local passfile="$PREFIX/$path.age"
-	set_git "$passfile"
 
 	tmpdir #Defines $SECURE_TMPDIR
 	local tmp_file="$(mktemp -u "$SECURE_TMPDIR/XXXXXX")-${path//\//-}.txt"
@@ -490,7 +453,6 @@ cmd_edit() {
 	while ! $AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$passfile" "$tmp_file"; do
 		yesno "Age encryption failed. Would you like to try again?"
 	done
-	git_add_file "$passfile" "$action password for $path using ${EDITOR:-vi}."
 }
 
 cmd_generate() {
@@ -516,7 +478,6 @@ cmd_generate() {
 	mkdir -p -v "$PREFIX/$(dirname -- "$path")"
 	set_age_recipients "$(dirname -- "$path")"
 	local passfile="$PREFIX/$path.age"
-	set_git "$passfile"
 
 	[[ $inplace -eq 0 && $force -eq 0 && -e $passfile ]] && yesno "An entry already exists for $path. Overwrite it?"
 
@@ -535,7 +496,6 @@ cmd_generate() {
 	fi
 	local verb="Add"
 	[[ $inplace -eq 1 ]] && verb="Replace"
-	git_add_file "$passfile" "$verb generated password for ${path}."
 
 	if [[ $clip -eq 1 ]]; then
 		clip "$pass" "$path"
@@ -564,17 +524,10 @@ cmd_delete() {
 	local passfile="$PREFIX/$path.age"
 	[[ -f $passfile && -d $passdir && $path == */ || ! -f $passfile ]] && passfile="${passdir%/}/"
 	[[ -e $passfile ]] || die "Error: $path is not in the password store."
-	set_git "$passfile"
 
 	[[ $force -eq 1 ]] || yesno "Are you sure you would like to delete $path?"
 
 	rm $recursive -f -v "$passfile"
-	set_git "$passfile"
-	if [[ -n $INNER_GIT_DIR && ! -e $passfile ]]; then
-		git -C "$INNER_GIT_DIR" rm -qr "$passfile"
-		set_git "$passfile"
-		git_commit "Remove $path from store."
-	fi
 	rmdir -p "${passfile%/*}" 2>/dev/null
 }
 
@@ -665,7 +618,6 @@ copy_move() {
 	local interactive="-i"
 	[[ ! -t 0 || $force -eq 1 ]] && interactive="-f"
 
-	set_git "$new_path"
 	if [[ $move -eq 1 ]]; then
 	  if [[ $absolute_old_path -eq 0 ]]; then
 			if [[ $absolute_new_path -eq 0 ]]; then
@@ -679,9 +631,6 @@ copy_move() {
   			else
   			  rm -r "$old_path" || exit 1
   			fi
-
-    		set_git "$new_path"
-  			git_add_file "$new_path" "Rename ${old_path} to ${2}."
 			fi
 	  else
 			if [[ $absolute_new_path -eq 0 ]]; then
@@ -698,19 +647,7 @@ copy_move() {
         # TODO: Is this necessary?
     		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
 
-    		set_git "$new_path"
-    		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
-    			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
-    			set_git "$new_path"
-  				git_add_file "$new_path" "Rename ${1} to ${2}."
-    		fi
 			fi
-  		set_git "$old_path"
-  		if [[ -n $INNER_GIT_DIR && ! -e $old_path ]]; then
-   			git -C "$INNER_GIT_DIR" rm -qr "$old_path" 2>/dev/null
-   			set_git "$old_path"
-   			[[ -n $(git -C "$INNER_GIT_DIR" status --porcelain "$old_path") ]] && git_commit "Remove ${1}."
-  		fi
   		rmdir -p "$old_dir" 2>/dev/null
 		fi
 	else
@@ -720,8 +657,6 @@ copy_move() {
 			else
   			echo "$old_path: encrypting with: age ${AGE_RECIPIENT_ARGS[@]}"
   			$AGE -e -a "${AGE_RECIPIENT_ARGS[@]}" -o "$new_path" "$old_path" || exit 1
-
-   			git_add_file "$new_path" "Copy ${old_path} to ${2}."
 			fi
 		else
 			if [[ $absolute_new_path -eq 0 ]]; then
@@ -731,8 +666,6 @@ copy_move() {
 
         # TODO: Is this necessary?
     		# [[ -e "$new_path" ]] && reencrypt_path "$new_path"
-
-   			git_add_file "$new_path" "Copy ${1} to ${2}."
 			fi
     fi
 	fi
@@ -778,30 +711,6 @@ cmd_copy_move() {
   else
     copy_move "$@"
   fi
-}
-
-# TODO: This looks important.
-cmd_git() {
-	set_git "$PREFIX/"
-	if [[ $1 == "init" ]]; then
-		INNER_GIT_DIR="$PREFIX"
-		git -C "$INNER_GIT_DIR" "$@" || exit 1
-		git_add_file "$PREFIX" "Add current contents of password store."
-
-		echo '*.age diff=age' > "$PREFIX/.gitattributes"
-		git_add_file .gitattributes "Configure git repository for age file diff."
-		git -C "$INNER_GIT_DIR" config --local diff.age.binary true
-
-		# TODO: Figure out how to use this with the age_decrypt function.
-		git -C "$INNER_GIT_DIR" config --local diff.age.textconv "$AGE -d -i ${IDENTITIES_FILE}"
-
-	elif [[ -n $INNER_GIT_DIR ]]; then
-		tmpdir nowarn #Defines $SECURE_TMPDIR. We don't warn, because at most, this only copies encrypted files.
-		export TMPDIR="$SECURE_TMPDIR"
-		git -C "$INNER_GIT_DIR" "$@"
-	else
-		die "Error: the password store is not a git repository. Try \"$PROGRAM git init\"."
-	fi
 }
 
 cmd_extension_or_show() {
@@ -872,7 +781,6 @@ case "$1" in
 	delete|rm|remove) shift;	cmd_delete "$@" ;;
 	rename|move|mv) shift;		cmd_copy_move "move" "$@" ;;
 	copy|cp) shift;			cmd_copy_move "copy" "$@" ;;
-	git) shift;			cmd_git "$@" ;;
 	*)				cmd_extension_or_show "$@" ;;
 esac
 exit 0

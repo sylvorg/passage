@@ -68,18 +68,6 @@ _passage () {
 					"--recursive[recursively delete]"
 					_passage_complete_entries_with_subdirs
 				;;
-			git)
-				local -a subcommands
-				subcommands=(
-					"init:Initialize git repository"
-					"push:Push to remote repository"
-					"pull:Pull from remote repository"
-					"config:Show git config"
-					"log:Show git log"
-					"reflog:Show git reflog"
-				)
-				_describe -t commands 'passage git' subcommands
-				;;
 			show|*)
 				_passage_cmd_show
 				;;
@@ -97,7 +85,6 @@ _passage () {
 			"mv:Rename the password"
 			"cp:Copy the password"
 			"rm:Remove the password"
-			"git:Call git on the password store"
 			"version:Output version information"
 			"help:Output help message"
 		)

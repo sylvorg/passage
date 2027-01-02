@@ -33,31 +33,34 @@ die() {
 	exit 1
 }
 
+# TODO: Should this check whether yubikeys are attached?
+age_decrypt_one() {
+ 	if [[ -n "${AGE_PASSPHRASE:-}" ]]; then
+ 	  if $AGE -d -j batchpass -i "$1" "$@" 2>/dev/null; then
+      return 0
+    fi
+  elif [[ -n "${AGE_PASSPHRASE_FD:-}" ]]; then
+ 	  if $AGE -d -j batchpass "$1" "$AGE_PASSPHRASE_FD"< passphrase.txt | age -d -i - "$@" 2>/dev/null; then
+      return 0
+    fi
+  elif $AGE -d -i "$1" "$@" 2>/dev/null; then
+    return 0
+  fi
+}
+
 # Adapted From: https://github.com/FiloSottile/passage/pull/71/changes
 age_decrypt() {
 	local id_line
 	for f in "${AGE_IDENTITIES[@]}"; do
   	if [[ -f "$f" ]]; then
   		while read -r id_line; do
-
-        # TODO: Should this check whether yubikeys are attached?
   			[[ -z "$id_line" || "$id_line" == \#* ]] && continue
-  			if $AGE -d -j batchpass -i <(printf "%s\n" "$id_line") "$@" 2>/dev/null; then
-  				return 0
-  			fi
-
+        age_decrypt_one <(printf "%s\n" "$id_line") "$@"
   		done < "$f"
   	fi
-
-    # TODO: Should this check whether yubikeys are attached?
-    if $AGE -d -j batchpass -i "$f" "$@" 2>/dev/null; then
-			return 0
-		fi
-
+   	age_decrypt_one "$f" "$@"
 	done
-
-	# TODO: Should this check whether yubikeys are attached?
-	$AGE -d -j batchpass -i "$IDENTITIES_FILE" "$@"
+	age_decrypt_one "$IDENTITIES_FILE" "$@"
 }
 
 set_age_recipients() {

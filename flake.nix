@@ -34,6 +34,7 @@
             eza
             fd
             tree
+            util-linux
           ];
         in
         {
